@@ -294,6 +294,10 @@ All server knobs live in the serve cells — the `env` block (Kaggle) or the `os
 - **Session ended (session cap / weekly quota):** The cloud VM resets completely. Re-run the notebook from the top; the model re-pulls only if the disk cache was also cleared.
 - **Tunnel drops when the notebook disconnects:** `cloudflared` runs inside the cloud session, so keep the session alive while you are using the model.
 
+## Acknowledgments
+
+This project is co-authored by **[Z.ai](https://z.ai)** — the Kaggle edition notebook, the dual-platform README, and the model-configuration guide in this repository were developed with Z.ai's AI assistant.
+
 ## License
 
 This repository is licensed under the [MIT License](LICENSE). Third-party tools and model weights ([Ollama](https://ollama.com/), [cloudflared](https://github.com/cloudflare/cloudflared), and the Hugging Face GGUF models) remain subject to their respective licenses.
