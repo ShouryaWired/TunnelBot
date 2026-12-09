@@ -176,6 +176,96 @@ Open `~/.config/opencode/opencode.json` (on Windows: `%USERPROFILE%\.config\open
 
 The Colab edition sets a leaner subset (32K context, no host binding, `OLLAMA_KEEP_ALIVE=-1`) — see the cells in [`model.ipynb`](model.ipynb).
 
+## Running Different Models
+
+Both notebooks are wired to a single model tag. Swapping in a different model means changing that tag in **three places** — keep them identical:
+
+1. the **Test Run** cell (`!ollama run <tag> "Say hi in one sentence."`),
+2. the final **stop** cell (`!ollama stop <tag>`),
+3. your `opencode.json` — the `models` key, the top-level `model`, and the display `name`.
+
+If you also change `OLLAMA_CONTEXT_LENGTH` or `OLLAMA_KV_CACHE_TYPE`, re-run the **Start Ollama** cell (it restarts the server with the new environment) and mirror the new context value in `limit.context` inside `opencode.json`.
+
+Rule of thumb for what fits: **weights + KV cache + a couple of GB of compute buffers must stay under total VRAM** — 30 GB on Kaggle 2x T4, 15 GB on Colab T4. Watch `nvidia-smi` while the model loads.
+
+### Same model, different quant
+
+The Hugging Face repo behind the Kaggle edition ships ten quants of the same 27B model — pick a different one by changing the tag suffix:
+
+| Tag | Weights | Kaggle 2x T4 (30 GB) | Colab T4 (15 GB) |
+| :--- | :--- | :--- | :--- |
+| `IQ2_M` | 10.3 GB | comfortable — 64K, `q8_0` KV | comfortable — 32K, `q8_0` KV |
+| `Q2_K_P` | 10.7 GB | comfortable — 64K, `q8_0` KV | comfortable — 32K, `q8_0` KV |
+| `IQ3_XS` | 12.2 GB | comfortable — 64K, `q8_0` KV | tight — 32K, `q4_0` KV |
+| `IQ3_M` | 12.8 GB | comfortable — 64K, `q8_0` KV | tight — 32K, `q4_0` KV |
+| `Q3_K_P` | 13.4 GB | comfortable — 64K, `q8_0` KV | very tight — 32K, `q4_0` KV |
+| `IQ4_XS` | 15.7 GB | 64K, `q8_0` KV | does not fit |
+| `Q4_K_P` | 17.9 GB | default — 64K, `q8_0` KV | does not fit |
+| `Q5_K_P` | 20.2 GB | 64K `q4_0` KV, or 32K `q8_0` | does not fit |
+| `Q6_K_P` | 25.9 GB | 32K, `q4_0` KV | does not fit |
+| `Q8_K_P` | 31.5 GB | does not fit | does not fit |
+
+The Colab edition's default model (`hf.co/vcruz305/...:Q2_K`) is a similar-size Q2 quant of the same base — the smaller quants above work on Colab too.
+
+### Any model from the Ollama registry
+
+Anything listed on [ollama.com/search](https://ollama.com/search) can replace the tag directly, e.g. a small coder model:
+
+```bash
+!ollama run qwen2.5-coder:7b "Say hi in one sentence."
+```
+
+Small models (3B–8B) fit both editions easily and leave VRAM to spare — a good moment to raise `OLLAMA_NUM_PARALLEL` above `1`.
+
+### Any GGUF from Hugging Face
+
+The `hf.co/<user>/<repo>:<QUANT>` tag pulls GGUFs straight from Hugging Face. Three rules:
+
+- The `<QUANT>` suffix must match the repo's GGUF **filename** — `...-Q4_K_P.gguf` is pulled as `:Q4_K_P`, and a tag with no matching file simply fails to pull. Tags are case-insensitive, and the full filename also works as the tag.
+- Omit the tag and Ollama pulls `Q4_K_M` if the repo has it, otherwise a sensible default.
+- The repo must contain GGUF files — plain `.safetensors` repos cannot be pulled this way. Search Hugging Face for the model name plus "GGUF" and check the **Files** tab for quant names and sizes.
+
+If the repo also ships a vision projector (`mmproj-*.gguf` — this model has one), Ollama downloads it automatically and the model accepts images through the same OpenAI-compatible endpoint. Private or gated repos require your Ollama public key (`~/.ollama/id_ed25519.pub`) added to your Hugging Face SSH keys.
+
+### After the swap
+
+1. Free the old model's VRAM if memory is tight: `!ollama stop <old-tag>`
+2. Update the three places listed above.
+3. Re-run the **Test Run** cell — the first run downloads the weights, so allow time (up to ~26 GB for the biggest quants here).
+
+## Tweaking the Notebooks
+
+All server knobs live in the serve cells — the `env` block (Kaggle) or the `os.environ[...]` lines (Colab). Change a value and re-run that cell to restart Ollama with the new settings.
+
+**Memory & context**
+
+- `OLLAMA_CONTEXT_LENGTH` — the context window served to OpenCode. Bigger costs KV-cache VRAM and must stay within the model's maximum; 32K (Colab) and 64K (Kaggle) are the tested values.
+- `OLLAMA_KV_CACHE_TYPE` — `q8_0` halves KV memory versus the default F16; `q4_0` quarters it at some quality cost. This is the main lever when a bigger quant OOMs.
+- Quant vs context is a trade: a smaller quant buys context, a bigger quant buys accuracy.
+
+**Throughput & concurrency**
+
+- `OLLAMA_NUM_PARALLEL` — number of parallel request slots. The context window is split across the slots, so `2` at 64K gives each request ~32K. Keep `1` for single-user coding.
+- `OLLAMA_MAX_LOADED_MODELS` — raise it (VRAM permitting) to keep several models warm at once; register each in `opencode.json` and switch between them without a reload.
+- `OLLAMA_FLASH_ATTENTION` — keep `1`; set `0` only if a model reports a Flash Attention error.
+
+**Session behavior**
+
+- `OLLAMA_KEEP_ALIVE` — `12h` matches Kaggle's session cap; `-1` pins the model until you stop it (Colab default); `5m` is Ollama's default idle timeout.
+- `CUDA_VISIBLE_DEVICES` (Kaggle only) — `0,1` splits layers over both T4s; `0` or `1` pins everything to one GPU, handy if you keep a second model on the other GPU.
+
+**Networking**
+
+- **Different port:** change `OLLAMA_HOST` (e.g. `0.0.0.0:11500`) and the tunnel cell's `--url http://localhost:11500` together.
+- **Stable URL:** Quick Tunnels are ephemeral — every restart hands you a new `trycloudflare.com` URL. For a permanent address, create a [named Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/) (requires a Cloudflare account) and replace the quick-tunnel command with `cloudflared tunnel run <name>`.
+
+**OpenCode side**
+
+- `timeout` — raise past `600000` (10 minutes) if your longest `xhigh` runs still time out.
+- `limit.output` — max tokens per reply; raise it for long generations.
+- `limit.context` — keep it equal to `OLLAMA_CONTEXT_LENGTH`.
+- `variants` — add or remove reasoning efforts to taste; only efforts the model's chat template accepts will work (Qwen3.8: `none` / `low` / `medium` / `high` / `xhigh`).
+
 ## Optional Diagnostics & Stopping the Model
 
 - **Verify active Ollama environment variables** (reads the live `ollama serve` process, both editions):
