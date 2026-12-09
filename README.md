@@ -1,46 +1,63 @@
 # TunnelBot
 
-Run a 27B LLM (`Qwen3.8-27B` `Q2_K`) with a 32K context window on a free Google Colab Tesla T4 GPU and tunnel it directly to [OpenCode](https://opencode.ai/) on your PC over HTTPS via Cloudflare Quick Tunnels.
+Run a 27B LLM (`Qwen3.8-27B`, `Q6_K_P`) with a **64K context window** on Kaggle's free **dual Tesla T4 GPUs** and tunnel it directly to [OpenCode](https://opencode.ai/) on your PC over HTTPS via Cloudflare Quick Tunnels — no GPU on your own machine required.
 
+[![Open in Kaggle](https://img.shields.io/badge/Open%20in%20Kaggle-20BEFF?style=for-the-badge&logo=kaggle&logoColor=white)](https://www.kaggle.com/code/shouryawired/tunnelbot)
 [![Open in Colab](https://img.shields.io/badge/Open%20in%20Colab-F9AB00?style=for-the-badge&logo=googlecolab&logoColor=white)](https://colab.research.google.com/github/ShouryaWired/TunnelBot/blob/main/model.ipynb)
 ![Ollama](https://img.shields.io/badge/Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white)
 ![Cloudflare](https://img.shields.io/badge/Cloudflare%20Tunnel-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
-![Tesla T4](https://img.shields.io/badge/Tesla%20T4-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
+![2x Tesla T4](https://img.shields.io/badge/2x%20Tesla%20T4-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/MIT%20License-555555?style=for-the-badge)
 
 ```text
-Google Colab (Tesla T4, 15 GB VRAM)             Cloudflare Tunnel                  Local PC
-┌───────────────────────────────────┐        ┌──────────────────────┐        ┌───────────────────┐
-│ Ollama (http://localhost:11434)   │───────▶│ cloudflared          │───────▶│ OpenCode          │
-│ Qwen3.8-27B (Q2_K, 32K, q8_0 KV)  │        │ *.trycloudflare.com  │        │ opencode.json     │
-└───────────────────────────────────┘        └──────────────────────┘        └───────────────────┘
+Kaggle (2x Tesla T4, 30 GB VRAM)                  Cloudflare Tunnel                  Local PC
+┌─────────────────────────────────────┐        ┌──────────────────────┐        ┌───────────────────┐
+│ Ollama (http://localhost:11434)     │───────▶│ cloudflared          │───────▶│ OpenCode          │
+│ Qwen3.8-27B (Q6_K_P, 64K, q8_0 KV)  │        │ *.trycloudflare.com  │        │ opencode.json     │
+└─────────────────────────────────────┘        └──────────────────────┘        └───────────────────┘
 ```
+
+## Why We Moved to Kaggle
+
+TunnelBot originally ran on a single Google Colab Tesla T4. Kaggle's free tier offers a **T4 x2** accelerator (two Tesla T4s, 15 GB VRAM each), which doubles the available VRAM and unlocks a bigger model quant and twice the context:
+
+| | Colab (legacy) | Kaggle (current) |
+| :--- | :--- | :--- |
+| GPUs | 1x Tesla T4 (15 GB VRAM) | 2x Tesla T4 (30 GB VRAM total) |
+| Model | `Qwen3.8-27B` `Q2_K` (heavily quantized) | `Qwen3.8-27B` `Q6_K_P` (25.92 GB) |
+| Context window | 32K | 64K |
+| KV cache | `q8_0` | `q8_0` (`q4_0` fallback if OOM) |
+| GPU split | n/a | `CUDA_VISIBLE_DEVICES=0,1` |
+| Keep-alive | `-1` (indefinite) | `12h` (matches Kaggle's session cap) |
+| Notebook | `model.ipynb` | `tunnelbot-kaggle.ipynb` |
+
+Kaggle sessions are capped at 12 hours with roughly 30 GPU-hours per week on the free tier — `OLLAMA_KEEP_ALIVE=12h` is tuned so the model stays pinned in VRAM for the entire session.
 
 ## What the Notebook Does
 
-1. **Verifies the GPU Runtime:** Checks `nvidia-smi` to confirm a Tesla T4 (`15360 MiB` VRAM) is attached.
-2. **Installs Dependencies:** Installs `zstd` and [Ollama](https://ollama.com/) inside the Colab VM.
-3. **Configures & Starts Ollama:** Kills any stale `ollama` process (`pkill -9 ollama`), sets tuned memory and concurrency environment variables, and starts `ollama serve` in the background.
-4. **Pulls & Warms Up the Model:** Runs `hf.co/vcruz305/Qwen3.8-27B-AEON-ULTIMATE-UNCENSORED-GGUF:Q2_K` with a test prompt (auto-pulling weights on the first run) and checks `ollama ps`.
+1. **Verifies the GPUs:** Checks `nvidia-smi` to confirm both Tesla T4s are attached.
+2. **Installs Dependencies:** Installs `zstd` and [Ollama](https://ollama.com/) inside the Kaggle VM.
+3. **Configures & Starts Ollama:** Kills any stale `ollama` process, applies the tuned environment (dual-GPU split, 64K context, Flash Attention, 8-bit KV cache, single-model single-concurrency), starts `ollama serve` in the background (logs to `/tmp/ollama.log`), and verifies it responds on `/api/tags`.
+4. **Pulls & Warms Up the Model:** Runs `hf.co/HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF:Q6_K_P` with a test prompt (auto-pulling the 25.92 GB quant on the first run) and checks `ollama ps`.
 5. **Creates a Cloudflare Tunnel:** Downloads `cloudflared-linux-amd64`, forwards `http://localhost:11434` with `--http-host-header localhost:11434` (so Ollama accepts tunneled requests), logs to `tunnel.log`, and extracts the active `trycloudflare.com` URL in a separate reusable cell.
-6. **Provides Optional Utilities:** Includes commented-out cells to inspect active Ollama environment variables and test OpenAI-compatible function/tool calling locally, plus a stop cell to unload the model from VRAM.
+6. **Registers the Provider in OpenCode:** Includes a ready-to-paste `opencode.json` block (commented in the notebook) and a stop cell to unload the model from VRAM.
 
 ## Prerequisites
 
-- A Google account with access to [Google Colab](https://colab.research.google.com/) (T4 GPU runtime)
+- A [Kaggle](https://www.kaggle.com/) account with phone verification (required to enable both GPU sessions and internet access in notebooks)
 - [OpenCode](https://opencode.ai/) installed on your local machine
 
 ## Setup Guide
 
-### 1. Run the Notebook in Google Colab
+### 1. Run the Notebook on Kaggle
 
-1. Open the TunnelBot notebook in Google Colab.
-2. Select **Runtime → Change runtime type → T4 GPU**.
+1. Open the TunnelBot notebook on Kaggle (badge above).
+2. In **Settings**, set **Accelerator** to **GPU T4 x2** and **Internet** to **On**.
 3. Run the cells in order:
-   - **Connect to T4 runtime:** Confirm `Tesla T4, 15360 MiB` is shown.
+   - **Verify the GPUs:** Confirm `nvidia-smi` shows two Tesla T4s.
    - **Install Ollama:** Installs `zstd` and Ollama.
-   - **Start Ollama:** Kills any previous instance, applies the `OLLAMA_*` settings, and starts `ollama serve`.
-   - **Test Run:** Downloads/loads the model and runs `ollama ps`. Confirm it shows `100% GPU` and `32768` context.
+   - **Start Ollama:** Applies the `OLLAMA_*` settings and prints `Ollama live: ...` once the server answers on `127.0.0.1:11434`.
+   - **Test Run:** Downloads/loads the model (the first pull is ~26 GB, so give it time) and runs `ollama ps`. Confirm it reports both GPUs.
 
 ### 2. Start the Tunnel and Grab the URL
 
@@ -51,8 +68,10 @@ Google Colab (Tesla T4, 15 GB VRAM)             Cloudflare Tunnel               
    ```
 3. *(Optional)* Verify connectivity from your PC terminal:
    ```bash
-   curl [https://YOUR-URL.trycloudflare.com/v1/models](https://YOUR-URL.trycloudflare.com/v1/models)
+   curl https://YOUR-URL.trycloudflare.com/v1/models
    ```
+
+> The `trycloudflare.com` URL is public — anyone holding it can reach your model, so do not share it.
 
 ### 3. Register the Provider in OpenCode
 
@@ -60,59 +79,76 @@ Open `~/.config/opencode/opencode.json` (on Windows: `%USERPROFILE%\.config\open
 
 ```json
 {
-  "$schema": "[https://opencode.ai/config.json](https://opencode.ai/config.json)",
+  "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "colab": {
+    "kaggle": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "Colab Ollama",
+      "name": "Kaggle Ollama",
       "options": {
-        "baseURL": "[https://YOUR-URL.trycloudflare.com/v1](https://YOUR-URL.trycloudflare.com/v1)"
+        "baseURL": "https://YOUR-URL.trycloudflare.com/v1"
       },
       "models": {
-        "hf.co/vcruz305/Qwen3.8-27B-AEON-ULTIMATE-UNCENSORED-GGUF:Q2_K": {
-          "name": "Qwen3.8 27B Q2 (Colab)",
+        "hf.co/HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF:Q6_K_P": {
+          "name": "Qwen3.8 27B Q6_K_P (Kaggle)",
           "limit": {
-            "context": 32768,
+            "context": 65536,
             "output": 8192
           }
         }
       }
     }
   },
-  "model": "colab/hf.co/vcruz305/Qwen3.8-27B-AEON-ULTIMATE-UNCENSORED-GGUF:Q2_K"
+  "model": "kaggle/hf.co/HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF:Q6_K_P"
 }
 ```
 
-> **Multiple providers?** If you already have other providers in `opencode.json`, copy only the `"colab": { ... }` object into your existing `"provider"` section.
+> **Multiple providers?** If you already have other providers in `opencode.json`, copy only the `"kaggle": { ... }` object into your existing `"provider"` section.
 
 ## Important: Reasoning Effort Setting
 
 > **Choose `medium` or `low` reasoning effort in OpenCode — do not select `high`.**
 >
-> OpenCode communicates with Colab using the OpenAI-compatible API format (`@ai-sdk/openai-compatible`). When high reasoning effort is selected, Ollama maps it to `"max"`, which causes a Jinja template error (`Unexpected reasoning effort max`) because Qwen3.8's chat template only accepts `xhigh`, `medium`, and `low`. Press `Ctrl+T` in OpenCode to switch the reasoning effort to **`medium`** or **`low`**.
+> OpenCode communicates with TunnelBot using the OpenAI-compatible API format (`@ai-sdk/openai-compatible`). When high reasoning effort is selected, Ollama maps it to `"max"`, which causes a Jinja template error (`Unexpected reasoning effort max`) because Qwen3.8's chat template only accepts `xhigh`, `medium`, and `low`. Press `Ctrl+T` in OpenCode to switch the reasoning effort to **`medium`** or **`low`**.
 
 ## Ollama Configuration
 
 | Variable | Value | Purpose |
 | :--- | :--- | :--- |
-| `OLLAMA_CONTEXT_LENGTH` | `32768` | Sets a 32K context window to fit OpenCode's system prompt, tool schemas, and codebase files. |
+| `OLLAMA_HOST` | `0.0.0.0:11434` | Binds Ollama to all interfaces so tunneled requests reach the server. |
+| `CUDA_VISIBLE_DEVICES` | `0,1` | Splits the model layers across both T4 GPUs. |
+| `OLLAMA_CONTEXT_LENGTH` | `65536` | Sets a 64K context window to fit OpenCode's system prompt, tool schemas, and codebase files. Use `32768` for 32K. |
 | `OLLAMA_FLASH_ATTENTION` | `1` | Enables Flash Attention to reduce memory overhead and speed up inference. |
-| `OLLAMA_KV_CACHE_TYPE` | `q8_0` | Quantizes the KV cache to 8-bit so the 27B model + 32K context fit 100% in 15 GB T4 VRAM without spilling to CPU RAM. |
-| `OLLAMA_NUM_PARALLEL` | `1` | Keeps the entire 32K context dedicated to a single request slot. |
-| `OLLAMA_KEEP_ALIVE` | `-1` | Pins the model in VRAM indefinitely to avoid cold-reload delays and tunnel timeouts until manually stopped. |
+| `OLLAMA_KV_CACHE_TYPE` | `q8_0` | Quantizes the KV cache to 8-bit so the 27B model + 64K context fit in 30 GB of T4 VRAM. Switch to `q4_0` if you hit OOM. |
+| `OLLAMA_KEEP_ALIVE` | `12h` | Pins the model in VRAM for the whole session to avoid cold-reload delays, matching Kaggle's 12-hour cap. |
+| `OLLAMA_NUM_PARALLEL` | `1` | Keeps the entire 64K context dedicated to a single request slot. |
+| `OLLAMA_MAX_LOADED_MODELS` | `1` | Single-model policy — no second model can silently evict VRAM. |
+
+## The Colab Edition (Legacy)
+
+The original single-T4 Colab notebook still works and lives in [`model.ipynb`](model.ipynb) (open it via the Colab badge above). It runs the same tunnel flow with the `Q2_K` quant and a 32K context — every step above applies identically; just point the `baseURL` at your Colab tunnel URL and set the context `limit` to `32768` in `opencode.json`. A commented `colab` provider block is included inside that notebook.
 
 ## Optional Diagnostics & Stopping the Model
 
-- **Verify active Ollama environment variables:** Uncomment and run the `environ` check cell in Colab:
+- **Verify active Ollama environment variables** (reads the live `ollama serve` process):
   ```bash
   !tr '\0' '\n' < /proc/$(pgrep -o ollama)/environ | grep OLLAMA
   ```
-- **Test tool calling inside Colab:** Uncomment and run the `optional tests` cell to send a sample `get_weather` function-calling request directly to `http://localhost:11434/v1/chat/completions`.
-- **Unload the model manually:** Because `OLLAMA_KEEP_ALIVE` is set to `-1`, run the final cell whenever you want to free GPU VRAM:
+- **Check the Ollama server log:**
   ```bash
-  !ollama stop hf.co/vcruz305/Qwen3.8-27B-AEON-ULTIMATE-UNCENSORED-GGUF:Q2_K
+  !cat /tmp/ollama.log
   ```
-- **New session per tunnel:** Each time you restart the Cloudflare tunnel cell, a new `trycloudflare.com` URL is generated—update `baseURL` in `opencode.json` to match.
+- **Unload the model manually:** Uncomment and run the final cell whenever you want to free GPU VRAM:
+  ```bash
+  !ollama stop hf.co/HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF:Q6_K_P
+  ```
+- **New session per tunnel:** Each time you restart the Cloudflare tunnel cell, a new `trycloudflare.com` URL is generated — update `baseURL` in `opencode.json` to match.
+
+## Troubleshooting
+
+- **Out of memory at 64K:** Switch `OLLAMA_KV_CACHE_TYPE` to `q4_0`, or drop `OLLAMA_CONTEXT_LENGTH` to `32768`.
+- **Tunnel URL stopped working:** Quick Tunnels are ephemeral — re-run the tunnel cell and the URL cell, then update `baseURL` in `opencode.json`.
+- **Session ended (12h cap / weekly GPU quota):** Kaggle resets the whole VM. Re-run the notebook from the top; the model re-pulls only if the disk cache was also cleared.
+- **Tunnel drops when the notebook disconnects:** `cloudflared` runs inside the Kaggle session, so keep the session alive while you are using the model.
 
 ## License
 
